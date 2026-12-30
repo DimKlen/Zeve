@@ -1,0 +1,44 @@
+# Garde la base Supabase de Zeve active : le plan gratuit met un projet en pause après environ
+# 7 jours sans activité. Une fois par jour, on envoie quelques vraies requêtes à Postgres.
+# Si la base ne répond pas, le workflow échoue et GitHub prévient par e-mail.
+name: Supabase actif
+
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/supabase-actif.yml]
+
+permissions:
+  actions: write # réactiver ce workflow (dernière étape)
+
+jobs:
+  ping:
+    name: Interroger la base
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Le catalogue « species » est lisible avec la clé publique : aucun droit ajouté.
+      - name: Requêtes à la base
+        env:
+          SUPABASE_URL: https://csvfwmwinlgnufzqqacm.supabase.co
+          SUPABASE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          for i in 1 2 3; do
+            reponse=$(curl -sS --max-time 30 --retry 5 --retry-delay 20 --retry-all-errors \
+              -H "apikey: $SUPABASE_KEY" "$SUPABASE_URL/rest/v1/species?select=id&limit=1")
+            echo "Requête $i : $reponse"
+            if ! grep -q '^\[{"id":' <<< "$reponse"; then
+              echo "::error::La base Supabase de Zeve ne répond pas comme prévu (en pause ?)."
+              exit 1
+            fi
+          done
+
+      # GitHub coupe les workflows planifiés d'un dépôt public après 60 jours sans activité :
+      # réactiver celui-ci à chaque passage remet le compteur à zéro.
+      - name: Garder ce workflow planifié
+        if: always() && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/supabase-actif.yml/enable"
