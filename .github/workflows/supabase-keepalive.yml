@@ -1,0 +1,42 @@
+# Keep-alive du projet Supabase en ligne : le plan gratuit met le projet en pause après une semaine
+# sans activité. Ce workflow lit une table publique toutes les 3 jours pour éviter la mise en pause.
+# Secrets à créer dans GitHub (Settings → Secrets and variables → Actions) :
+#   SUPABASE_URL        : https://<ref>.supabase.co (Project Settings → API)
+#   SUPABASE_ANON_KEY   : clé publique (publishable/anon) du même projet
+name: Supabase keep-alive
+
+on:
+  schedule:
+    # Tous les 3 jours à 09:17 UTC (minute décalée pour éviter la file d'attente de :00).
+    - cron: '17 9 */3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-keepalive
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    name: Requête vers la base Supabase
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Lire une ligne de la table species
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::error::Secrets SUPABASE_URL ou SUPABASE_ANON_KEY manquants."
+            exit 1
+          fi
+          # -f : échoue si Supabase répond une erreur HTTP (projet en pause, clé invalide…).
+          curl -fsS --retry 3 --retry-delay 10 \
+            -H "apikey: $SUPABASE_ANON_KEY" \
+            -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+            "$SUPABASE_URL/rest/v1/species?select=id&limit=1" \
+            -o /dev/null -w "HTTP %{http_code}\n"
